@@ -72,6 +72,10 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 .bguide{font-size:.9rem;color:var(--muted);margin-top:8px;background:var(--surface-2);border-radius:12px;padding:10px 13px}
 .final{display:none}
 .final.on{display:block;border-left:4px solid var(--green)}
+.fotoPrev{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.fotoPrev figure{margin:0;position:relative}
+.fotoPrev img{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.fotoPrev .del{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:0;background:var(--red);color:#fff;font-weight:800;cursor:pointer;line-height:1}
 </style>
 
 <div class="wrap">
@@ -103,6 +107,21 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
       <button class="btn btn-s" id="stopFinal" style="display:none">⏹ Parar</button>
     </div>
     <div class="result" id="rsFinal"></div>
+  </div>
+
+  <div class="panel">
+    <div class="bhead"><span class="bnum" style="background:var(--amber)">📷</span>
+      <div class="btitle">Redação feita à mão (foto)</div></div>
+    <div class="bguide">Escreveu no papel? Tire uma <b>foto nítida</b> (ou várias páginas) e eu avalio a <b>grafia/legibilidade</b>, a <b>pontuação</b>, o <b>espaçamento</b> (entre palavras, linhas e margens) e as <b>palavras</b> (ortografia e escolha). Dica: boa luz, foto reta e de cima.</div>
+    <input type="file" id="fotos" accept="image/*" capture="environment" multiple style="display:none">
+    <div class="row">
+      <button class="btn btn-s" id="pickFoto">📎 Escolher foto(s)</button>
+      <button class="btn btn-p" id="corrFoto" disabled>🔎 Corrigir a foto</button>
+      <button class="btn btn-s" id="stopFoto" style="display:none">⏹ Parar</button>
+    </div>
+    <div id="fotoPrev" class="fotoPrev"></div>
+    <div class="hint" id="fotoHint">Nenhuma foto selecionada ainda.</div>
+    <div class="result" id="rsFoto"></div>
   </div>
 
   <p class="foot" id="foot"></p>
@@ -322,14 +341,73 @@ cont.addEventListener('input',e=>{ const ta=e.target.closest('textarea'); if(ta)
   if(done[k]){ done[k]=false; setBadge(k,'ajustar','editado — recorrija'); renderSteps(); }
   save(); } });
 
+// ---- correção por foto (redação à mão) ----
+let fotos=[];           // File/Blob das páginas
+let imagesOK=false;     // se o sample aceita imagens nesta sessão
+
+function renderFotos(){
+  const p=$('fotoPrev'); p.innerHTML='';
+  fotos.forEach((f,idx)=>{
+    const url=URL.createObjectURL(f);
+    const fig=document.createElement('figure');
+    const img=document.createElement('img'); img.src=url; img.alt='página '+(idx+1);
+    const del=document.createElement('button'); del.className='del'; del.textContent='×'; del.title='Remover';
+    del.onclick=()=>{ fotos.splice(idx,1); renderFotos(); };
+    fig.appendChild(img); fig.appendChild(del); p.appendChild(fig);
+  });
+  $('corrFoto').disabled = fotos.length===0;
+  $('fotoHint').textContent = fotos.length? (fotos.length+' foto(s) selecionada(s). Clique em "Corrigir a foto".') : 'Nenhuma foto selecionada ainda.';
+}
+
+function fotoPrompt(){
+  return "Você é um corretor de redação de concursos (banca Cebraspe, PRF). "
+   +"As imagens em anexo são FOTOS de uma redação MANUSCRITA (feita à mão) pelo candidato, podendo ter mais de uma página, em ordem. "
+   +"Seja didático, direto e motivador (candidato com TDAH).\n\n"
+   +(temaEl.textContent&&temaEl.textContent!=='—'?("TEMA (referência): \""+temaEl.textContent+"\"\n\n"):"")
+   +"Faça o seguinte, em português e em Markdown, EXATAMENTE nesta ordem:\n\n"
+   +"## 📄 Transcrição\nTranscreva fielmente o que você consegue ler no manuscrito, mantendo os parágrafos. Onde não der para ler, escreva [ilegível].\n\n"
+   +"## ✍️ Grafia e legibilidade\nAvalie se a letra está legível, uniforme e com tamanho regular. Aponte letras ou palavras que ficaram difíceis de ler e dê nota de 0 a 10 para a legibilidade.\n\n"
+   +"## ❓ Pontuação\nAvalie o uso de ponto final, vírgula, ponto de interrogação, maiúsculas após ponto etc. Liste cada problema: **Trecho:** \"copie o trecho\" → o que está errado → como corrigir.\n\n"
+   +"## ↔️ Espaçamento\nAvalie o espaçamento entre palavras, entre linhas e o respeito às margens e ao parágrafo (recuo). Aponte onde está apertado, irregular ou grudado.\n\n"
+   +"## 🔤 Palavras (ortografia e escolha)\nAponte palavras escritas com erro de ortografia (dê a forma correta) e repetições ou escolhas inadequadas, com a sugestão de troca.\n\n"
+   +"## ✅ Resumo e próximos passos\n2 a 4 orientações práticas e priorizadas para melhorar a escrita à mão.\n\n"
+   +"Avalie SOMENTE o que estiver nas imagens. Se a foto estiver ilegível, cortada ou sem texto, diga isso e peça uma foto melhor (boa luz, reta e de cima). Não invente conteúdo que não está escrito.";
+}
+
+async function corrigirFoto(){
+  const res=$('rsFoto');
+  if(!sample){ res.innerHTML='<div class="warn">⚠️ A correção automática só funciona com esta página aberta <b>dentro do Claude</b> e com você logado.</div>'; return; }
+  if(!imagesOK){ res.innerHTML='<div class="warn">📷 O envio de imagens não está disponível nesta sessão. Você ainda pode digitar o texto nos blocos acima para corrigir.</div>'; return; }
+  if(!fotos.length){ res.innerHTML='<div class="warn">📎 Selecione ao menos uma foto da sua redação.</div>'; return; }
+  res.innerHTML='<p><span class="spin"></span>Lendo o manuscrito e avaliando grafia, pontuação, espaçamento e palavras…</p>';
+  $('corrFoto').disabled=true; $('stopFoto').style.display='inline-block';
+  ctl.foto=new AbortController();
+  try{
+    await sample(fotoPrompt(), { images:fotos.slice(0,6), modelTier:'complex', signal:ctl.foto.signal, cache:false,
+      onText:({text})=>{ res.innerHTML=md(text); } });
+  }catch(e){
+    if(e.code==='cancelled'){ res.innerHTML=(e.text?md(e.text):'')+'<p class="hint">⏹ Correção interrompida.</p>'; }
+    else if(e.code==='not_granted'){ res.innerHTML='<div class="warn">Você não permitiu o uso do Claude nesta página. Recarregue e permita para corrigir.</div>'; }
+    else if(e.code==='rate_limited'){ res.innerHTML='<div class="warn">Muitas correções em pouco tempo. Espere um minuto e tente de novo.</div>'; }
+    else{ res.innerHTML='<div class="warn">Não consegui concluir agora ('+(e.code||'erro')+'). Tente novamente com uma foto mais nítida.</div>'; }
+  }finally{ $('corrFoto').disabled=fotos.length===0; $('stopFoto').style.display='none'; }
+}
+
+$('pickFoto').onclick=()=>$('fotos').click();
+$('fotos').addEventListener('change',e=>{ for(const f of e.target.files){ if(f.type.startsWith('image/')) fotos.push(f); } e.target.value=''; renderFotos(); });
+$('corrFoto').onclick=corrigirFoto;
+$('stopFoto').onclick=()=>ctl.foto&&ctl.foto.abort();
+
 // ---- init ----
 load();
 if(temaEl.textContent==='—'||!temaEl.textContent.trim()) pick();
 BLOCKS.forEach(b=>{ counts(b.k); if(done[b.k]) setBadge(b.k,'done','✅ 100%'); });
 renderSteps();
-$('foot').innerHTML='Corrija <b>bloco a bloco</b> até cada um ficar 100% · depois gere a <b>nota final 0–1000</b> · treine <b>1 redação por semana</b>.';
+$('foot').innerHTML='Corrija <b>bloco a bloco</b> até 100% · gere a <b>nota final 0–1000</b> · ou envie uma <b>foto da redação à mão</b> · treine <b>1 redação por semana</b>.';
 
 (async()=>{ try{ sample=await claude.use('sample'); }catch(e){ sample=null; }
-  if(!sample){ BLOCKS.forEach(b=>{ const el=$('rs-'+b.k); }); $('foot').innerHTML='⚠️ Abra esta página <b>dentro do Claude</b> (logado) para a correção automática funcionar.'; }
+  if(!sample){ $('foot').innerHTML='⚠️ Abra esta página <b>dentro do Claude</b> (logado) para a correção automática funcionar.'; $('fotoHint').textContent='Abra dentro do Claude (logado) para corrigir fotos.'; return; }
+  try{ const lim=await sample.limits(); imagesOK=!!(lim&&lim.images); }catch(e){ imagesOK=false; }
+  if(!imagesOK){ $('pickFoto').disabled=true; $('corrFoto').disabled=true; $('fotoHint').textContent='⚠️ O envio de imagens não está disponível nesta sessão/app. Use os blocos de texto acima para corrigir.'; }
 })();
 </script>
